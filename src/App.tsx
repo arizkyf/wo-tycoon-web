@@ -321,6 +321,8 @@ export function App() {
 
       {screen === 'event' && activeRun && (
         <EventSheet
+          run={activeRun}
+          client={currentClient}
           events={rolledEvents}
           choices={activeRun.eventChoices}
           currentCash={activeRun.campaign.cash}
