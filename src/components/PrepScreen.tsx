@@ -51,16 +51,21 @@ export const PrepScreen: React.FC<PrepScreenProps> = ({
     [run.campaign, client]
   );
 
-  const selectedVendors = useMemo<Vendor[]>(() => {
-    const picked: Vendor[] = [];
+  const selectedBySlot = useMemo(() => {
+    const map: Partial<Record<Slot, Vendor>> = {};
     for (const s of SLOTS) {
       const id = run.selectedVendorIds[s.id];
       if (!id) continue;
       const found = VENDORS.find((v) => v.id === id);
-      if (found) picked.push(found);
+      if (found) map[s.id] = found;
     }
-    return picked;
+    return map;
   }, [run.selectedVendorIds]);
+
+  const selectedVendors = useMemo<Vendor[]>(
+    () => SLOTS.map((s) => selectedBySlot[s.id]).filter((v): v is Vendor => Boolean(v)),
+    [selectedBySlot]
+  );
 
   const totalVendorCost = useMemo(
     () => computeVendorCost(selectedVendors, client.guests),
@@ -70,6 +75,11 @@ export const PrepScreen: React.FC<PrepScreenProps> = ({
   const tasteMatchCount = useMemo(
     () => selectedVendors.filter((v) => v.tags.includes(client.taste)).length,
     [selectedVendors, client.taste]
+  );
+
+  const hasOutdoorVendor = useMemo(
+    () => selectedVendors.some((v) => v.tags.includes('outdoor')),
+    [selectedVendors]
   );
 
   const layoutHint = useMemo(
@@ -137,12 +147,27 @@ export const PrepScreen: React.FC<PrepScreenProps> = ({
               {budgetInfo.banner}
             </div>
           )}
+
+          {(hasOutdoorVendor && client.rainRisk >= 0.25) || client.chaos >= 4 ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {hasOutdoorVendor && client.rainRisk >= 0.25 && (
+                <span className="rounded-lg bg-sky-500/15 border border-sky-500/30 px-2 py-1 text-[11px] text-sky-200">
+                  Risiko hujan ({Math.round(client.rainRisk * 100)}%) — ada vendor outdoor
+                </span>
+              )}
+              {client.chaos >= 4 && (
+                <span className="rounded-lg bg-amber-500/15 border border-amber-500/30 px-2 py-1 text-[11px] text-amber-200">
+                  Chaos tinggi — peluang semua event naik
+                </span>
+              )}
+            </div>
+          ) : null}
         </div>
 
         <div className="grid grid-cols-4 gap-1.5">
           {SLOTS.map((s) => {
             const isActive = activeTab === s.id;
-            const hasPick = Boolean(run.selectedVendorIds[s.id]);
+            const hasPick = Boolean(selectedBySlot[s.id]);
             return (
               <button
                 key={s.id}
@@ -167,6 +192,46 @@ export const PrepScreen: React.FC<PrepScreenProps> = ({
       </header>
 
       <main className="flex-1 px-4 py-4 space-y-4">
+        <section className="rounded-2xl border border-stone-800/90 bg-stone-900/50 p-3 space-y-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
+            Tag Vendor Terpilih (Per Slot)
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {SLOTS.map((s) => {
+              const v = selectedBySlot[s.id];
+              return (
+                <div
+                  key={s.id}
+                  className="rounded-xl border border-stone-800/80 bg-stone-950 px-2.5 py-2"
+                >
+                  <div className="flex items-center justify-between text-[10px] text-stone-500">
+                    <span>{s.label}</span>
+                    {v && <span className="text-stone-400 truncate max-w-[90px]">{v.name}</span>}
+                  </div>
+                  {v ? (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {v.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className={`rounded px-1.5 py-0.5 text-[10px] ${
+                            tag === client.taste
+                              ? 'bg-amber-400/20 text-amber-300 font-semibold'
+                              : 'bg-stone-800 text-stone-300'
+                          }`}
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="mt-1 text-[11px] text-stone-600">Belum dipilih</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
         <section className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
