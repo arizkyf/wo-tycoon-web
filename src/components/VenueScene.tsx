@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Client, GameEvent, LayoutConfig, Slot, Vendor, ZonePos } from '../core/types';
 import { drawVendorArt, VENDOR_ART_META, type VendorId } from '../pixel/vendorArt';
 import { createCrewState, stepCrew, crewBob, drawCrewTag } from '../pixel/crewLife';
+import { drawGuests, drawComboFloats, type Pt } from '../pixel/guestFlow';
 
 const UNIT = 30;      // 1 satuan crewLife = 30 px CSS
 const HOLD_MS = 2500; // lama kru bekerja di lokasi event
@@ -199,6 +200,14 @@ export function VenueScene({
   const dispatchArrivedRef = useRef(false);
   const lastTimeRef = useRef(0);
 
+  const guestsRef = useRef<Pt[]>([]);
+  const comboStartRef = useRef(0);
+  const comboKey = triggeredCombos.join('|');
+
+  useEffect(() => {
+    comboStartRef.current = performance.now();
+  }, [comboKey]);
+
   useEffect(() => {
     if (!revealReview) {
       setReviewStep(3);
@@ -229,13 +238,17 @@ export function VenueScene({
         activeEvent.id === 'ev_sound')
   );
 
-  const pScore = (scores?.pengantin ?? 65) - (activeEvent?.id === 'ev_mertua' ? 20 : 0);
-  const kScore = (scores?.keluarga ?? 62) - (activeEvent?.id === 'ev_mertua' ? 22 : 0);
-  const tScore = (scores?.tamu ?? 60) - (hasDramaMood ? 15 : 0);
+  const rawPScore = scores?.pengantin ?? 65;
+  const rawKScore = scores?.keluarga ?? 62;
+  const rawTScore = scores?.tamu ?? 60;
 
-  const pMood = scoreToMood(pScore);
-  const kMood = scoreToMood(kScore);
-  const tMood = scoreToMood(tScore);
+  const pMoodScore = rawPScore - (activeEvent?.id === 'ev_mertua' ? 20 : 0);
+  const kMoodScore = rawKScore - (activeEvent?.id === 'ev_mertua' ? 22 : 0);
+  const tMoodScore = rawTScore - (hasDramaMood ? 15 : 0);
+
+  const pMood = scoreToMood(pMoodScore);
+  const kMood = scoreToMood(kMoodScore);
+  const tMood = scoreToMood(tMoodScore);
 
   const showPortrait =
     portraitOpen ||
@@ -506,6 +519,19 @@ export function VenueScene({
 
       actorsRef.current = actors;
 
+      const queueAt =
+        activeEvent?.id === 'ev_membludak'
+          ? 0
+          : activeEvent?.id === 'ev_bungkus'
+          ? 1
+          : activeEvent?.id === 'ev_antrean'
+          ? 2
+          : -1;
+      const path = (['pintu_masuk', 'katering', 'pelaminan'] as const).map((z) =>
+        zoneToAnchor(z, cssWidth, cssHeight)
+      ) as [Pt, Pt, Pt];
+      drawGuests(ctx, guestsRef.current, path, now, dt, queueAt, tMood === 'kesal');
+
       for (const actor of actors) {
         const k = actor.id === 'kru_1' ? 0 : actor.id === 'kru_2' ? 1 : -1;
         const isWalking = (k === 0 && k1Walking) || (k === 1 && k2Walking);
@@ -562,7 +588,9 @@ export function VenueScene({
         ctx.fillText(picked.line, bx + 6, by + 14);
       }
 
-      // HUD bar + ulasan bertahap ala rilis
+      drawComboFloats(ctx, triggeredCombos, now - comboStartRef.current, cssWidth / 2, 52);
+
+      // HUD bar + ulasan bertahap ala rilis (memakai skor asli tanpa penalti tampilan)
       ctx.fillStyle = 'rgba(12, 10, 9, 0.78)';
       ctx.fillRect(0, 0, cssWidth, 22);
       ctx.fillStyle = '#fbbf24';
@@ -570,9 +598,9 @@ export function VenueScene({
       ctx.textAlign = 'left';
       ctx.fillText(`KAS ${cash}`, 8, 14);
 
-      const pText = reviewStep >= 1 ? `${Math.round(pScore)}` : '..';
-      const kText = reviewStep >= 2 ? `${Math.round(kScore)}` : '..';
-      const tText = reviewStep >= 3 ? `${Math.round(tScore)}` : '..';
+      const pText = reviewStep >= 1 ? `${Math.round(rawPScore)}` : '..';
+      const kText = reviewStep >= 2 ? `${Math.round(rawKScore)}` : '..';
+      const tText = reviewStep >= 3 ? `${Math.round(rawTScore)}` : '..';
 
       ctx.fillStyle = '#e7e5e4';
       ctx.textAlign = 'right';
@@ -606,17 +634,18 @@ export function VenueScene({
     activeEvent,
     cash,
     client.name,
+    comboKey,
     compact,
     kMood,
-    kScore,
     layout,
     pMood,
-    pScore,
+    rawKScore,
+    rawPScore,
+    rawTScore,
     revealReview,
     reviewStep,
     selectedActorId,
     tMood,
-    tScore,
     triggeredCombos,
     vendorBySlot,
   ]);

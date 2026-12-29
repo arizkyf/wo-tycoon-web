@@ -1,9 +1,10 @@
 // src/components/SummaryScreen.tsx
 import React, { useMemo, useState } from 'react';
-import { COMBOS } from '../core/data';
-import type { WeekResult } from '../core/types';
+import { COMBOS, VENDORS } from '../core/data';
+import type { Slot, Vendor, WeekResult } from '../core/types';
 import { buildPlaytestReport } from '../share';
 import type { ActiveRunState, PersistedPlaytestState } from '../storage';
+import { VenueScene } from './VenueScene';
 
 interface SummaryScreenProps {
   state: PersistedPlaytestState;
@@ -17,8 +18,23 @@ interface SummaryScreenProps {
   onUpdateNotes: (notes: PersistedPlaytestState['testerNotes']) => void;
 }
 
+const SLOTS: Slot[] = ['katering', 'dekor', 'mua', 'hiburan'];
+
 function fmtDelta(val: number): string {
   return val > 0 ? `+${val}` : `${val}`;
+}
+
+function collectVendors(run: ActiveRunState, result: WeekResult): Vendor[] {
+  const ids = result.submission?.vendorIds;
+  if (ids && ids.length > 0) {
+    return ids
+      .map((id) => VENDORS.find((v) => v.id === id))
+      .filter((v): v is Vendor => Boolean(v));
+  }
+  return SLOTS.map((s) => run.selectedVendorIds[s])
+    .filter((id): id is string => Boolean(id))
+    .map((id) => VENDORS.find((v) => v.id === id))
+    .filter((v): v is Vendor => Boolean(v));
 }
 
 export const SummaryScreen: React.FC<SummaryScreenProps> = ({
@@ -37,6 +53,12 @@ export const SummaryScreen: React.FC<SummaryScreenProps> = ({
   const reportText = useMemo(
     () => buildPlaytestReport(state, run),
     [state, run]
+  );
+
+  const vendors = useMemo(() => collectVendors(run, result), [run, result]);
+  const comboKeys = useMemo(
+    () => result.triggeredCombos.map((c) => c.id),
+    [result.triggeredCombos]
   );
 
   const totalWeeks = run.weekSeeds.length;
@@ -79,6 +101,17 @@ export const SummaryScreen: React.FC<SummaryScreenProps> = ({
           Combo {state.album.discoveredIds.length}/{COMBOS.length}
         </button>
       </header>
+
+      <VenueScene
+        client={result.client}
+        vendors={vendors}
+        layout={result.submission?.layout ?? run.layout}
+        cash={run.campaign.cash}
+        scores={result.score}
+        triggeredCombos={comboKeys}
+        revealReview={!isFinalScreen}
+        compact
+      />
 
       <section className="rounded-2xl border border-stone-800 bg-stone-900/90 p-4 space-y-3">
         <div className="flex items-start justify-between gap-2">
