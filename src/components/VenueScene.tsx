@@ -2,6 +2,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Client, GameEvent, LayoutConfig, Slot, Vendor, ZonePos } from '../core/types';
 import { drawVendorArt, VENDOR_ART_META, type VendorId } from '../pixel/vendorArt';
+import { createCrewState, stepCrew, crewBob, drawCrewTag } from '../pixel/crewLife';
+
+const UNIT = 30;      // 1 satuan crewLife = 30 px CSS
+const HOLD_MS = 2500; // lama kru bekerja di lokasi event
 
 export type VenueZoneKey = 'pintu_masuk' | 'katering' | 'pelaminan';
 export type MoodKind = 'senang' | 'biasa' | 'kesal';
@@ -16,6 +20,8 @@ interface VenueSceneProps {
     keluarga: number;
     tamu: number;
   };
+  triggeredCombos?: string[];
+  revealReview?: boolean;
   activeEvent?: GameEvent | null;
   dispatchSignal?: {
     zone: VenueZoneKey;
@@ -163,6 +169,8 @@ export function VenueScene({
   layout,
   cash,
   scores,
+  triggeredCombos = [],
+  revealReview = false,
   activeEvent,
   dispatchSignal,
   compact = false,
@@ -172,6 +180,7 @@ export function VenueScene({
 
   const [selectedActorId, setSelectedActorId] = useState<ActorBox['id'] | null>(null);
   const [portraitOpen, setPortraitOpen] = useState(false);
+  const [reviewStep, setReviewStep] = useState(revealReview ? 0 : 3);
 
   const crewStateRef = useRef<{
     kru_1: { x: number; y: number; tx: number; ty: number };
@@ -179,11 +188,32 @@ export function VenueScene({
     lastSeq: number;
     activeLabel: string | null;
   }>({
-    kru_1: { x: 180, y: 120, tx: 180, ty: 120 },
-    kru_2: { x: 220, y: 130, tx: 220, ty: 130 },
+    kru_1: { x: 120, y: 120, tx: 120, ty: 120 },
+    kru_2: { x: 180, y: 125, tx: 180, ty: 125 },
     lastSeq: 0,
     activeLabel: null,
   });
+
+  const patrolRef = useRef([createCrewState(0), createCrewState(1)]);
+  const dispatchLeftRef = useRef(0);
+  const dispatchArrivedRef = useRef(false);
+  const lastTimeRef = useRef(0);
+
+  useEffect(() => {
+    if (!revealReview) {
+      setReviewStep(3);
+      return;
+    }
+    setReviewStep(0);
+    const t1 = window.setTimeout(() => setReviewStep(1), 450);
+    const t2 = window.setTimeout(() => setReviewStep(2), 950);
+    const t3 = window.setTimeout(() => setReviewStep(3), 1450);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+    };
+  }, [revealReview, scores?.pengantin, scores?.keluarga, scores?.tamu]);
 
   const vendorBySlot = useMemo(() => {
     const map: Partial<Record<Slot, Vendor>> = {};
@@ -191,9 +221,17 @@ export function VenueScene({
     return map;
   }, [vendors]);
 
-  const pScore = scores?.pengantin ?? 65;
-  const kScore = scores?.keluarga ?? 62;
-  const tScore = scores?.tamu ?? 60;
+  const hasDramaMood = Boolean(
+    activeEvent &&
+      (activeEvent.id === 'ev_bungkus' ||
+        activeEvent.id === 'ev_membludak' ||
+        activeEvent.id === 'ev_mertua' ||
+        activeEvent.id === 'ev_sound')
+  );
+
+  const pScore = (scores?.pengantin ?? 65) - (activeEvent?.id === 'ev_mertua' ? 20 : 0);
+  const kScore = (scores?.keluarga ?? 62) - (activeEvent?.id === 'ev_mertua' ? 22 : 0);
+  const tScore = (scores?.tamu ?? 60) - (hasDramaMood ? 15 : 0);
 
   const pMood = scoreToMood(pScore);
   const kMood = scoreToMood(kScore);
@@ -229,14 +267,20 @@ export function VenueScene({
     if (!canvas || !dispatchSignal) return;
     if (dispatchSignal.seq === crewStateRef.current.lastSeq) return;
 
-    const anchor = zoneToAnchor(dispatchSignal.zone, canvas.width, canvas.height);
+    const anchor = zoneToAnchor(
+      dispatchSignal.zone,
+      canvas.clientWidth || 360,
+      canvas.clientHeight || (compact ? 190 : 230)
+    );
     crewStateRef.current.lastSeq = dispatchSignal.seq;
     crewStateRef.current.kru_1.tx = anchor.x - 16;
     crewStateRef.current.kru_1.ty = anchor.y + 6;
     crewStateRef.current.kru_2.tx = anchor.x + 18;
     crewStateRef.current.kru_2.ty = anchor.y + 10;
     crewStateRef.current.activeLabel = dispatchSignal.label ?? 'Kru meluncur!';
-  }, [dispatchSignal]);
+    dispatchLeftRef.current = HOLD_MS;
+    dispatchArrivedRef.current = false;
+  }, [dispatchSignal, compact]);
 
   const actorsRef = useRef<ActorBox[]>([]);
 
@@ -273,7 +317,12 @@ export function VenueScene({
       ctx.scale(dpr, dpr);
       ctx.imageSmoothingEnabled = false;
 
-      const sky = activeEvent?.id === 'ev_hujan' ? '#1e293b' : '#1c1917';
+      const sky =
+        activeEvent?.id === 'ev_hujan'
+          ? '#1e293b'
+          : triggeredCombos.length > 0
+          ? '#261f18'
+          : '#1c1917';
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, cssWidth, cssHeight);
 
@@ -317,16 +366,58 @@ export function VenueScene({
       drawBoothSlot('mua', layout.pintu_masuk, 0, -22);
 
       const crew = crewStateRef.current;
-      const lerpCrew = (k: 'kru_1' | 'kru_2') => {
-        const cur = crew[k];
-        cur.x += (cur.tx - cur.x) * 0.08;
-        cur.y += (cur.ty - cur.y) * 0.08;
-      };
-      lerpCrew('kru_1');
-      lerpCrew('kru_2');
+      const now = performance.now();
+      const dt = Math.min(now - (lastTimeRef.current || now), 100);
+      lastTimeRef.current = now;
 
-      const k1Walking = Math.hypot(crew.kru_1.tx - crew.kru_1.x, crew.kru_1.ty - crew.kru_1.y) > 2;
-      const k2Walking = Math.hypot(crew.kru_2.tx - crew.kru_2.x, crew.kru_2.ty - crew.kru_2.y) > 2;
+      const stations = (['pintu_masuk', 'katering', 'pelaminan'] as const).map((z) => {
+        const a = zoneToAnchor(z, cssWidth, cssHeight);
+        const tags = [
+          ...(layoutPosToZone(layout.katering) === z ? ['Cek porsi', 'Isi ulang'] : []),
+          ...(layoutPosToZone(layout.pelaminan) === z ? ['Rapikan bunga', 'Cek kursi'] : []),
+          ...(layoutPosToZone(layout.pintu_masuk) === z ? ['Sambut tamu', 'Atur antrean'] : []),
+        ];
+        return { i: a.x / UNIT, j: (a.y + 12) / UNIT, tags: tags.length ? tags : ['Cek alur'] };
+      });
+
+      const dispatched = dispatchLeftRef.current > 0;
+      const walking = [false, false];
+
+      (['kru_1', 'kru_2'] as const).forEach((key, k) => {
+        const cur = crew[key];
+        const s = patrolRef.current[k];
+        if (dispatched) {
+          const ease = 1 - Math.pow(0.92, dt / 16.7);
+          cur.x += (cur.tx - cur.x) * ease;
+          cur.y += (cur.ty - cur.y) * ease;
+          walking[k] = Math.hypot(cur.tx - cur.x, cur.ty - cur.y) > 2;
+          s.tagAge += dt;
+        } else {
+          const pos = { i: cur.x / UNIT, j: cur.y / UNIT };
+          const own = stations.map((st) => ({ ...st, i: st.i + (k ? 0.5 : -0.5) }));
+          stepCrew(pos, s, own, dt);
+          cur.x = pos.i * UNIT;
+          cur.y = pos.j * UNIT;
+          walking[k] = s.mode === 'walk';
+        }
+      });
+
+      if (dispatched && !walking[0] && !walking[1]) {
+        if (!dispatchArrivedRef.current) {
+          dispatchArrivedRef.current = true;
+          patrolRef.current[0].tag = 'Beres!';
+          patrolRef.current[0].tagAge = 0;
+        }
+        dispatchLeftRef.current -= dt;
+        if (dispatchLeftRef.current <= 0) {
+          crew.activeLabel = null;
+          patrolRef.current.forEach((s) => {
+            s.mode = 'walk';
+            s.tag = '';
+          });
+        }
+      }
+      const [k1Walking, k2Walking] = walking;
 
       const actors: ActorBox[] = [
         {
@@ -392,10 +483,10 @@ export function VenueScene({
           name: 'Kru WO 1',
           role: 'kru',
           zone: layoutPosToZone(layout.pintu_masuk),
-          homeX: crew.kru_1.x || cssWidth * 0.32,
-          homeY: crew.kru_1.y || cssHeight * 0.56,
-          x: crew.kru_1.x || cssWidth * 0.32,
-          y: crew.kru_1.y || cssHeight * 0.56,
+          homeX: crew.kru_1.x,
+          homeY: crew.kru_1.y,
+          x: crew.kru_1.x,
+          y: crew.kru_1.y,
           mood: 'senang',
           line: crew.activeLabel || 'Siap bantu alur tamu.',
         },
@@ -404,10 +495,10 @@ export function VenueScene({
           name: 'Kru WO 2',
           role: 'kru',
           zone: layoutPosToZone(layout.pelaminan),
-          homeX: crew.kru_2.x || cssWidth * 0.64,
-          homeY: crew.kru_2.y || cssHeight * 0.56,
-          x: crew.kru_2.x || cssWidth * 0.64,
-          y: crew.kru_2.y || cssHeight * 0.56,
+          homeX: crew.kru_2.x,
+          homeY: crew.kru_2.y,
+          x: crew.kru_2.x,
+          y: crew.kru_2.y,
           mood: 'biasa',
           line: 'Walkie-talkie standby.',
         },
@@ -416,9 +507,34 @@ export function VenueScene({
       actorsRef.current = actors;
 
       for (const actor of actors) {
-        const isWalking =
-          (actor.id === 'kru_1' && k1Walking) || (actor.id === 'kru_2' && k2Walking);
-        drawPixelCharacter(ctx, actor, tick, isWalking, actor.id === selectedActorId);
+        const k = actor.id === 'kru_1' ? 0 : actor.id === 'kru_2' ? 1 : -1;
+        const isWalking = (k === 0 && k1Walking) || (k === 1 && k2Walking);
+        const shown =
+          k >= 0 && !isWalking
+            ? { ...actor, y: actor.y + crewBob(patrolRef.current[k], now) * 2 }
+            : actor;
+        drawPixelCharacter(ctx, shown, tick, isWalking, actor.id === selectedActorId);
+      }
+
+      patrolRef.current.forEach((s, k) => {
+        const c = k ? crew.kru_2 : crew.kru_1;
+        drawCrewTag(ctx, s, c.x, c.y - 6);
+      });
+
+      if (triggeredCombos.length > 0) {
+        const pulse = 0.35 + 0.25 * Math.sin(tick * 0.12);
+        ctx.save();
+        ctx.fillStyle = `rgba(251, 191, 36, ${pulse.toFixed(2)})`;
+        const count = Math.min(18, triggeredCombos.length * 6 + 6);
+        for (let i = 0; i < count; i++) {
+          const sx = ((i * 53 + tick * 2) % Math.max(1, cssWidth - 16)) + 8;
+          const sy =
+            28 +
+            ((i * 29 + Math.round(Math.sin(tick * 0.08 + i) * 10)) %
+              Math.max(24, cssHeight * 0.42));
+          ctx.fillRect(sx, sy, 3, 3);
+        }
+        ctx.restore();
       }
 
       if (activeEvent?.id === 'ev_hujan') {
@@ -446,19 +562,39 @@ export function VenueScene({
         ctx.fillText(picked.line, bx + 6, by + 14);
       }
 
+      // HUD bar + ulasan bertahap ala rilis
       ctx.fillStyle = 'rgba(12, 10, 9, 0.78)';
       ctx.fillRect(0, 0, cssWidth, 22);
       ctx.fillStyle = '#fbbf24';
       ctx.font = 'bold 10px monospace';
       ctx.textAlign = 'left';
       ctx.fillText(`KAS ${cash}`, 8, 14);
+
+      const pText = reviewStep >= 1 ? `${Math.round(pScore)}` : '..';
+      const kText = reviewStep >= 2 ? `${Math.round(kScore)}` : '..';
+      const tText = reviewStep >= 3 ? `${Math.round(tScore)}` : '..';
+
       ctx.fillStyle = '#e7e5e4';
       ctx.textAlign = 'right';
-      ctx.fillText(
-        `P:${Math.round(pScore)} K:${Math.round(kScore)} T:${Math.round(tScore)}`,
-        cssWidth - 8,
-        14
-      );
+      ctx.fillText(`P:${pText} K:${kText} T:${tText}`, cssWidth - 8, 14);
+
+      if (revealReview && reviewStep < 3) {
+        const label =
+          reviewStep === 0
+            ? 'Menilai Pengantin...'
+            : reviewStep === 1
+            ? 'Menilai Keluarga...'
+            : 'Menilai Tamu...';
+        ctx.fillStyle = 'rgba(28, 25, 23, 0.9)';
+        ctx.fillRect(8, 28, 138, 18);
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(8, 28, 138, 18);
+        ctx.fillStyle = '#fde68a';
+        ctx.font = 'bold 9px monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(label, 14, 40);
+      }
 
       ctx.restore();
       rafId = requestAnimationFrame(render);
@@ -476,9 +612,12 @@ export function VenueScene({
     layout,
     pMood,
     pScore,
+    revealReview,
+    reviewStep,
     selectedActorId,
     tMood,
     tScore,
+    triggeredCombos,
     vendorBySlot,
   ]);
 
