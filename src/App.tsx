@@ -8,10 +8,11 @@ import { PrologScreen } from './components/PrologScreen';
 import { SummaryScreen } from './components/SummaryScreen';
 import { CLIENTS, COMBOS, EVENTS, VENDORS } from './core/data';
 import { resolveWeek, rollEvents } from './core/engine';
-import type { GameEvent, LayoutConfig, Slot, Vendor } from './core/types';
+import type { GameEvent, LayoutConfig, Slot, UpgradeLevels, Vendor } from './core/types';
 import {
   createFreshActiveRun,
   DEFAULT_LAYOUT,
+  DEFAULT_UPGRADES,
   loadPlaytestState,
   resetAllPlaytestData,
   savePlaytestState,
@@ -19,6 +20,8 @@ import {
   type PersistedPlaytestState,
   type WebScreen,
 } from './storage';
+
+const UPGRADE_COSTS = [40, 75, 120] as const;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -150,6 +153,33 @@ export function App() {
     });
   };
 
+  const handleUpgrade = (kind: keyof UpgradeLevels) => {
+    commitState((prev) => {
+      if (!prev.activeRun) return prev;
+      const run = prev.activeRun;
+      const currentUpgrades = run.upgrades ?? DEFAULT_UPGRADES;
+      const currentLv = currentUpgrades[kind];
+      if (currentLv >= 3) return prev;
+      const cost = UPGRADE_COSTS[currentLv];
+      if (run.campaign.cash < cost) return prev;
+
+      return {
+        ...prev,
+        activeRun: {
+          ...run,
+          upgrades: {
+            ...currentUpgrades,
+            [kind]: currentLv + 1,
+          },
+          campaign: {
+            ...run.campaign,
+            cash: run.campaign.cash - cost,
+          },
+        },
+      };
+    });
+  };
+
   const handleSubmitPrep = () => {
     commitState((prev) => {
       if (!prev.activeRun) return prev;
@@ -225,7 +255,7 @@ export function App() {
         COMBOS,
         rolledEvents,
         run.eventChoices,
-        { prepSeconds, weekSeed }
+        { prepSeconds, weekSeed, upgrades: run.upgrades ?? DEFAULT_UPGRADES }
       );
 
       const isDone = nextCampaign.history.length >= run.weekSeeds.length;
@@ -313,6 +343,7 @@ export function App() {
           comboTotal={COMBOS.length}
           onSelectVendor={handleSelectVendor}
           onChangeLayout={handleChangeLayout}
+          onUpgrade={handleUpgrade}
           onOpenAlbum={() => setAlbumOpen(true)}
           onBackToMenu={() => setScreen('menu')}
           onSubmitPrep={handleSubmitPrep}

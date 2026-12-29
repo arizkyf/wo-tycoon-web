@@ -2,7 +2,7 @@
 import React, { useMemo, useState } from 'react';
 import { VENDORS } from '../core/data';
 import { computeEffectiveBudget, computeVendorCost, layoutEffect } from '../core/engine';
-import type { Client, LayoutConfig, Slot, Vendor, ZonePos } from '../core/types';
+import type { Client, LayoutConfig, Slot, UpgradeLevels, Vendor, ZonePos } from '../core/types';
 import type { ActiveRunState } from '../storage';
 
 interface PrepScreenProps {
@@ -12,6 +12,7 @@ interface PrepScreenProps {
   comboTotal: number;
   onSelectVendor: (slot: Slot, vendorId: string) => void;
   onChangeLayout: (layout: LayoutConfig) => void;
+  onUpgrade: (kind: keyof UpgradeLevels) => void;
   onOpenAlbum: () => void;
   onBackToMenu: () => void;
   onSubmitPrep: () => void;
@@ -30,6 +31,8 @@ const ZONES: { id: ZonePos; label: string }[] = [
   { id: 'belakang', label: 'Belakang' },
 ];
 
+const UPGRADE_COSTS = [40, 75, 120] as const;
+
 export const PrepScreen: React.FC<PrepScreenProps> = ({
   run,
   client,
@@ -37,6 +40,7 @@ export const PrepScreen: React.FC<PrepScreenProps> = ({
   comboTotal,
   onSelectVendor,
   onChangeLayout,
+  onUpgrade,
   onOpenAlbum,
   onBackToMenu,
   onSubmitPrep,
@@ -90,6 +94,11 @@ export const PrepScreen: React.FC<PrepScreenProps> = ({
   const allSlotsFilled = SLOTS.every((s) => Boolean(run.selectedVendorIds[s.id]));
   const vendorsForTab = VENDORS.filter((v) => v.slot === activeTab);
   const overBudget = totalVendorCost > budgetInfo.budget;
+
+  const kruLv = run.upgrades?.kru ?? 0;
+  const boothLv = run.upgrades?.booth ?? 0;
+  const kruCost = kruLv < 3 ? UPGRADE_COSTS[kruLv] : null;
+  const boothCost = boothLv < 3 ? UPGRADE_COSTS[boothLv] : null;
 
   const setZone = (key: keyof LayoutConfig, pos: ZonePos) => {
     onChangeLayout({ ...run.layout, [key]: pos });
@@ -333,6 +342,53 @@ export const PrepScreen: React.FC<PrepScreenProps> = ({
               </div>
             </div>
           ))}
+        </section>
+
+        <section className="rounded-2xl border border-stone-800 bg-stone-900/70 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+              Upgrade Kru & Booth
+            </h3>
+            <span className="text-[11px] text-stone-400">Lv. 0–3</span>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-stone-800 bg-stone-950 px-3 py-2.5">
+            <div>
+              <div className="text-xs font-semibold text-white">
+                Kru WO • Lv.{kruLv}
+              </div>
+              <div className="text-[11px] text-stone-400">
+                Diskon biaya drama -{Math.min(24, kruLv * 8)}%
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={kruCost === null || run.campaign.cash < kruCost}
+              onClick={() => onUpgrade('kru')}
+              className="rounded-lg border border-amber-400/60 bg-amber-400/15 px-3 py-1.5 text-xs font-semibold text-amber-200 disabled:border-stone-800 disabled:bg-stone-900 disabled:text-stone-500"
+            >
+              {kruCost === null ? 'Max' : `Upgrade (-${kruCost})`}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-stone-800 bg-stone-950 px-3 py-2.5">
+            <div>
+              <div className="text-xs font-semibold text-white">
+                Booth & Alat • Lv.{boothLv}
+              </div>
+              <div className="text-[11px] text-stone-400">
+                Kualitas dasar +{(boothLv * 0.35).toFixed(2)}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={boothCost === null || run.campaign.cash < boothCost}
+              onClick={() => onUpgrade('booth')}
+              className="rounded-lg border border-amber-400/60 bg-amber-400/15 px-3 py-1.5 text-xs font-semibold text-amber-200 disabled:border-stone-800 disabled:bg-stone-900 disabled:text-stone-500"
+            >
+              {boothCost === null ? 'Max' : `Upgrade (-${boothCost})`}
+            </button>
+          </div>
         </section>
       </main>
 

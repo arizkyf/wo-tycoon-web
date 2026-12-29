@@ -1,6 +1,6 @@
 // src/storage.ts
 import { createAlbum, createCampaign } from './core/engine';
-import type { CampaignState, ComboAlbum, LayoutConfig, Slot } from './core/types';
+import type { CampaignState, ComboAlbum, LayoutConfig, Slot, UpgradeLevels } from './core/types';
 
 export type WebScreen = 'menu' | 'prolog' | 'prep' | 'event' | 'summary' | 'end';
 
@@ -11,6 +11,7 @@ export interface ActiveRunState {
   screen: Extract<WebScreen, 'prep' | 'event' | 'summary' | 'end'>;
   selectedVendorIds: Partial<Record<Slot, string>>;
   layout: LayoutConfig;
+  upgrades: UpgradeLevels;
   rolledEventIds: string[];
   eventChoices: Record<string, number>;
   prepStartedAt: number | null;
@@ -38,6 +39,31 @@ export const DEFAULT_LAYOUT: LayoutConfig = {
   pelaminan: 'belakang',
   pintu_masuk: 'depan',
 };
+
+export const DEFAULT_UPGRADES: UpgradeLevels = {
+  kru: 0,
+  booth: 0,
+};
+
+function clampUpgradeLevel(val: unknown): number {
+  if (typeof val !== 'number' || Number.isNaN(val)) return 0;
+  return Math.max(0, Math.min(3, Math.floor(val)));
+}
+
+function normalizeUpgrades(raw?: Partial<UpgradeLevels> | null): UpgradeLevels {
+  return {
+    kru: clampUpgradeLevel(raw?.kru),
+    booth: clampUpgradeLevel(raw?.booth),
+  };
+}
+
+function normalizeActiveRun(raw: ActiveRunState | null | undefined): ActiveRunState | null {
+  if (!raw) return null;
+  return {
+    ...raw,
+    upgrades: normalizeUpgrades(raw.upgrades),
+  };
+}
 
 export function generateSeed(): number {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -69,6 +95,7 @@ export function createFreshActiveRun(weeks = 8, startCash = 120): ActiveRunState
     screen: 'prep',
     selectedVendorIds: {},
     layout: { ...DEFAULT_LAYOUT },
+    upgrades: { ...DEFAULT_UPGRADES },
     rolledEventIds: [],
     eventChoices: {},
     prepStartedAt: Date.now(),
@@ -108,8 +135,8 @@ export function loadPlaytestState(): PersistedPlaytestState {
           }
         : fallback.album,
       prologSeen: Boolean(parsed.prologSeen),
-      activeRun: parsed.activeRun ?? null,
-      lastCompletedRun: parsed.lastCompletedRun ?? null,
+      activeRun: normalizeActiveRun(parsed.activeRun),
+      lastCompletedRun: normalizeActiveRun(parsed.lastCompletedRun),
       testerNotes: {
         mostFun: parsed.testerNotes?.mostFun ?? '',
         mostConfusing: parsed.testerNotes?.mostConfusing ?? '',
