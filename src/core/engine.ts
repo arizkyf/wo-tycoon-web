@@ -10,6 +10,7 @@ import type {
   Score,
   ScoreBreakdown,
   Tag,
+  UpgradeLevels,
   Vendor,
   WeekResult,
   WeekSubmission,
@@ -148,7 +149,7 @@ export function resolveWeek(
   combos: Combo[],
   rolledEvents: GameEvent[],
   choices: Record<string, number>,
-  meta?: { prepSeconds?: number; weekSeed?: number }
+  meta?: { prepSeconds?: number; weekSeed?: number; upgrades?: UpgradeLevels }
 ): WeekResult {
   const log: string[] = [];
   const score: Score = { pengantin: 50, keluarga: 50, tamu: 50 };
@@ -160,15 +161,22 @@ export function resolveWeek(
     events: 0,
   };
 
+  const boothLevel = clamp(meta?.upgrades?.booth ?? 0, 0, 3);
+  const kruLevel = clamp(meta?.upgrades?.kru ?? 0, 0, 3);
+
   const vendorCost = computeVendorCost(vendors, client.guests);
-  const avgQuality =
+  const rawAvgQuality =
     vendors.reduce((s, v) => s + v.quality, 0) / Math.max(1, vendors.length);
+  const avgQuality = rawAvgQuality + boothLevel * 0.35;
 
   breakdown.baseQuality = addScore(score, {
     pengantin: Math.round((avgQuality - 6) * 4),
     keluarga: Math.round((avgQuality - 6) * 3),
     tamu: Math.round((avgQuality - 6) * 3),
   });
+  if (boothLevel > 0) {
+    log.push(`UPGRADE BOOTH Lv.${boothLevel}: kualitas efektif +${(boothLevel * 0.35).toFixed(2)}`);
+  }
 
   const tasteMatches = vendors.filter((v) => v.tags.includes(client.taste)).length;
   if (tasteMatches > 0) {
@@ -206,14 +214,14 @@ export function resolveWeek(
   breakdown.layout = addScore(score, lay.delta);
   log.push(`DENAH: ${lay.note}`);
 
-  let extraCost = 0;
+  let rawExtraCost = 0;
   const triggeredEvents: string[] = [];
   const eventOutcomes: EventOutcome[] = [];
 
   for (const ev of rolledEvents) {
     const idx = choices[ev.id] ?? 0;
     const choice = ev.choices[idx] ?? ev.choices[0];
-    extraCost += choice.cost;
+    rawExtraCost += choice.cost;
     breakdown.events += addScore(score, choice.effect);
     triggeredEvents.push(ev.id);
     eventOutcomes.push({
@@ -225,6 +233,12 @@ export function resolveWeek(
       effect: choice.effect,
     });
     log.push(`EVENT: ${ev.title} -> "${choice.label}" (-${choice.cost})`);
+  }
+
+  const kruDiscount = Math.max(0.7, 1 - kruLevel * 0.08);
+  const extraCost = Math.round(rawExtraCost * kruDiscount);
+  if (kruLevel > 0 && rawExtraCost > 0) {
+    log.push(`UPGRADE KRU Lv.${kruLevel}: biaya drama ${rawExtraCost} -> ${extraCost}`);
   }
 
   clampScore(score);

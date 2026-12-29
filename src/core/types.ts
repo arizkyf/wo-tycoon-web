@@ -13,6 +13,11 @@ export type Tag =
   | 'dangdut'
   | 'akrab';
 
+export interface UpgradeLevels {
+  kru: number;   // 0..3 (mengurangi biaya ekstra event)
+  booth: number; // 0..3 (menambah bonus kualitas dasar)
+}
+
 export interface Score {
   pengantin: number;
   keluarga: number;
